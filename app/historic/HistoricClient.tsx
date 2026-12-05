@@ -6,6 +6,11 @@ import {
   exportLeagueFixtureToXlsx,
   generateSingleRoundRobinFixture,
 } from '../../business/leagueFixture';
+import {
+  exportGroupTournamentToXlsx,
+  generateGroupStageTournament,
+} from '../../business/groupTournament';
+import { generateSwissLeagueFixture } from '../../business/swissTournament';
 
 export interface TeamInfo {
   id: number;
@@ -122,6 +127,12 @@ export default function HistoricClient({ teams, initialMatches }: HistoricClient
   } | null>(null);
   // State while generating/downloading league fixture .xlsx
   const [isExportingFixture, setIsExportingFixture] = useState(false);
+  // State while generating/downloading 6x5 group stage tournament .xlsx
+  const [isExportingGroups, setIsExportingGroups] = useState(false);
+  // State while generating/downloading 10x5 (no pots) group stage tournament .xlsx
+  const [isExportingGroups10x5, setIsExportingGroups10x5] = useState(false);
+  // State while generating/downloading Swiss 8-round tournament .xlsx
+  const [isExportingSwiss, setIsExportingSwiss] = useState(false);
   // State for search filter of common rivals table
   const [rivalSearchTerm, setRivalSearchTerm] = useState('');
   // State for rivals table page size / display count
@@ -275,6 +286,117 @@ export default function HistoricClient({ teams, initialMatches }: HistoricClient
       alert('Ocurrió un error al generar el archivo Excel del fixture.');
     } finally {
       setIsExportingFixture(false);
+    }
+  };
+
+  // Generate 6 groups of 5 (30 teams, 5 pots by H2H rivals, Ida y Vuelta) and export to .xlsx
+  const handleExportGroupTournament = async () => {
+    if (selectedTeams.length !== 30 || isExportingGroups) return;
+    setIsExportingGroups(true);
+    try {
+      const tournament = generateGroupStageTournament(selectedTeams, h2hMatchesDict, 6, 5);
+      const dateStr = new Date().toISOString().split('T')[0];
+      const cleanName = matrixName
+        .trim()
+        .replace(/\.json$/i, '')
+        .replace(/[<>:"/\\|?*]+/g, '-')
+        .trim();
+      const fileNameBase = cleanName
+        ? `grupos-6x5-${cleanName}`
+        : `grupos-6x5-30-${dateStr}`;
+
+      await exportGroupTournamentToXlsx(tournament, fileNameBase);
+
+      const perGroupSummary = tournament.groups
+        .map((g) => `${g.name}: ${g.totalPairs - g.noH2hPairs}/${g.totalPairs} H2H`)
+        .join(' | ');
+      alert(
+        `Torneo de Grupos (6x5 Ida y Vuelta) exportado con éxito.\n` +
+          `Cruces con H2H: ${tournament.totalPairs - tournament.totalNoH2hPairs}/${tournament.totalPairs} ` +
+          `(Sin H2H: ${tournament.totalNoH2hPairs}).\n` +
+          `${perGroupSummary}`
+      );
+    } catch (err) {
+      console.error('Error al exportar torneo de grupos a Excel:', err);
+      alert('Ocurrió un error al generar el archivo Excel del torneo de grupos.');
+    } finally {
+      setIsExportingGroups(false);
+    }
+  };
+
+  // Generate 10 groups of 5 (50 teams, NO pots, Ida y Vuelta) and export to .xlsx
+  const handleExportGroupTournament10x5 = async () => {
+    if (selectedTeams.length !== 50 || isExportingGroups10x5) return;
+    setIsExportingGroups10x5(true);
+    try {
+      const tournament = generateGroupStageTournament(selectedTeams, h2hMatchesDict, 10, 5, false);
+      const dateStr = new Date().toISOString().split('T')[0];
+      const cleanName = matrixName
+        .trim()
+        .replace(/\.json$/i, '')
+        .replace(/[<>:"/\\|?*]+/g, '-')
+        .trim();
+      const fileNameBase = cleanName
+        ? `grupos-10x5-${cleanName}`
+        : `grupos-10x5-50-${dateStr}`;
+
+      await exportGroupTournamentToXlsx(tournament, fileNameBase);
+
+      const perGroupSummary = tournament.groups
+        .map((g) => `${g.name}: ${g.totalPairs - g.noH2hPairs}/${g.totalPairs} H2H`)
+        .join(' | ');
+      alert(
+        `Torneo de Grupos (10x5 sin bombos, Ida y Vuelta) exportado con éxito.\n` +
+          `Cruces con H2H: ${tournament.totalPairs - tournament.totalNoH2hPairs}/${tournament.totalPairs} ` +
+          `(Sin H2H: ${tournament.totalNoH2hPairs}).\n` +
+          `${perGroupSummary}`
+      );
+    } catch (err) {
+      console.error('Error al exportar torneo 10x5 a Excel:', err);
+      alert('Ocurrió un error al generar el archivo Excel del torneo 10x5.');
+    } finally {
+      setIsExportingGroups10x5(false);
+    }
+  };
+
+  // Generate Swiss / League-Phase fixture (8 rounds, filtering out 0-H2H teams into extra sheet) and export to .xlsx
+  const handleExportSwissTournament = async () => {
+    if (selectedTeams.length < 9 || isExportingSwiss) return;
+    setIsExportingSwiss(true);
+    try {
+      const { activeTeams, excludedTeams, fixture } = generateSwissLeagueFixture(
+        selectedTeams,
+        h2hMatchesDict,
+        8,
+        true
+      );
+      const dateStr = new Date().toISOString().split('T')[0];
+      const cleanName = matrixName
+        .trim()
+        .replace(/\.json$/i, '')
+        .replace(/[<>:"/\\|?*]+/g, '-')
+        .trim();
+      const fileNameBase = cleanName
+        ? `suizo-8f-${cleanName}`
+        : `suizo-8f-${activeTeams.length}-${dateStr}`;
+
+      await exportLeagueFixtureToXlsx(activeTeams, fixture, fileNameBase, excludedTeams);
+
+      const excludedNote =
+        excludedTeams.length > 0
+          ? `\nEquipos incluidos (con H2H): ${activeTeams.length} | Sin coincidencias (en hoja aparte): ${excludedTeams.length}.`
+          : `\nEquipos incluidos: ${activeTeams.length}.`;
+      const noH2hNote =
+        fixture.totalNoH2hMatches > 0 && fixture.firstNoH2hRound !== null
+          ? `\nPartidos con H2H: ${fixture.totalMatches - fixture.totalNoH2hMatches}/${fixture.totalMatches} (Sin H2H: ${fixture.totalNoH2hMatches}, desde la jornada ${fixture.firstNoH2hRound}).`
+          : `\n¡100% de partidos con historial H2H (${fixture.totalMatches}/${fixture.totalMatches})!`;
+      alert(`Torneo Suizo (8 jornadas) exportado con éxito.${excludedNote}${noH2hNote}`);
+    } catch (err) {
+      console.error('Error al exportar torneo Suizo a Excel:', err);
+      const msg = err instanceof Error ? err.message : 'Ocurrió un error al generar el archivo Excel del torneo Suizo.';
+      alert(msg);
+    } finally {
+      setIsExportingSwiss(false);
     }
   };
 
@@ -783,19 +905,6 @@ export default function HistoricClient({ teams, initialMatches }: HistoricClient
                   >
                     📤 Guardar Matrix
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleExportLeagueFixture}
-                    disabled={selectedTeams.length < 2 || isExportingFixture}
-                    className={`text-xs px-3 py-1.5 rounded-lg transition font-medium flex items-center gap-1 ${
-                      selectedTeams.length < 2 || isExportingFixture
-                        ? 'bg-slate-900/50 text-slate-600 border border-slate-800 cursor-not-allowed'
-                        : 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 cursor-pointer'
-                    }`}
-                    title="Generar fixture de liga (1 vuelta, sin H2H al final) y exportar a Excel (.xlsx)"
-                  >
-                    {isExportingFixture ? '⏳ Generando...' : '🏆 Exportar Fixture (.xlsx)'}
-                  </button>
                 </div>
 
                 {selectedTeams.length > 0 && (
@@ -806,6 +915,77 @@ export default function HistoricClient({ teams, initialMatches }: HistoricClient
                     🧹 Limpiar Selección
                   </button>
                 )}
+              </div>
+
+              {/* Tournament Excel Export Controls */}
+              <div className="mt-3 flex items-center gap-2 flex-wrap border-t border-slate-800/40 pt-3">
+                <span className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider mr-1">
+                  Exportar Torneos (.xlsx):
+                </span>
+                <button
+                  type="button"
+                  onClick={handleExportLeagueFixture}
+                  disabled={selectedTeams.length < 2 || isExportingFixture}
+                  className={`text-xs px-3 py-1.5 rounded-lg transition font-medium flex items-center gap-1 ${
+                    selectedTeams.length < 2 || isExportingFixture
+                      ? 'bg-slate-900/50 text-slate-600 border border-slate-800 cursor-not-allowed'
+                      : 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 cursor-pointer'
+                  }`}
+                  title="Generar fixture de liga (1 vuelta, sin H2H al final) y exportar a Excel (.xlsx)"
+                >
+                  {isExportingFixture ? '⏳ Generando...' : '🏆 Liga 1 Vuelta'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportGroupTournament}
+                  disabled={selectedTeams.length !== 30 || isExportingGroups}
+                  className={`text-xs px-3 py-1.5 rounded-lg transition font-medium flex items-center gap-1 ${
+                    selectedTeams.length !== 30 || isExportingGroups
+                      ? 'bg-slate-900/50 text-slate-600 border border-slate-800 cursor-not-allowed'
+                      : 'bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 cursor-pointer'
+                  }`}
+                  title={
+                    selectedTeams.length === 30
+                      ? 'Generar torneo de 6 grupos de 5 (5 bombos por H2H, ida y vuelta)'
+                      : `Requiere exactamente 30 equipos seleccionados (actual: ${selectedTeams.length})`
+                  }
+                >
+                  {isExportingGroups ? '⏳ Generando...' : '🏟️ Grupos 6x5 (30)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportGroupTournament10x5}
+                  disabled={selectedTeams.length !== 50 || isExportingGroups10x5}
+                  className={`text-xs px-3 py-1.5 rounded-lg transition font-medium flex items-center gap-1 ${
+                    selectedTeams.length !== 50 || isExportingGroups10x5
+                      ? 'bg-slate-900/50 text-slate-600 border border-slate-800 cursor-not-allowed'
+                      : 'bg-violet-600/20 hover:bg-violet-600/30 text-violet-300 border border-violet-500/30 cursor-pointer'
+                  }`}
+                  title={
+                    selectedTeams.length === 50
+                      ? 'Generar torneo de 10 grupos de 5 sin bombos (ida y vuelta, maximizando H2H)'
+                      : `Requiere exactamente 50 equipos seleccionados (actual: ${selectedTeams.length})`
+                  }
+                >
+                  {isExportingGroups10x5 ? '⏳ Generando...' : '🏟️ Grupos 10x5 (50)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportSwissTournament}
+                  disabled={selectedTeams.length < 9 || isExportingSwiss}
+                  className={`text-xs px-3 py-1.5 rounded-lg transition font-medium flex items-center gap-1 ${
+                    selectedTeams.length < 9 || isExportingSwiss
+                      ? 'bg-slate-900/50 text-slate-600 border border-slate-800 cursor-not-allowed'
+                      : 'bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 cursor-pointer'
+                  }`}
+                  title={
+                    selectedTeams.length >= 9
+                      ? 'Generar formato Suizo de 8 jornadas usando solo equipos con coincidencias H2H (lista los sin coincidencias en una hoja aparte)'
+                      : `Requiere al menos 9 equipos seleccionados (actual: ${selectedTeams.length})`
+                  }
+                >
+                  {isExportingSwiss ? '⏳ Generando...' : '🎲 Suizo 8F (con H2H)'}
+                </button>
               </div>
             </div>
 

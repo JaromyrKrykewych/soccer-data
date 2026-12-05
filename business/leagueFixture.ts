@@ -454,11 +454,13 @@ export function generateSingleRoundRobinFixture(
 /**
  * Exports the generated league fixture to an .xlsx file compatible with
  * both Microsoft Excel and Google Sheets (including formulas for the Standings sheet).
+ * Optionally adds a "Sin Coincidencias" sheet if `excludedTeams` is non-empty.
  */
 export async function exportLeagueFixtureToXlsx(
   teams: FixtureTeam[],
   fixture: LeagueFixtureResult,
-  fileNameBase: string
+  fileNameBase: string,
+  excludedTeams?: FixtureTeam[]
 ): Promise<void> {
   const ExcelJS = (await import('exceljs')).default;
   const workbook = new ExcelJS.Workbook();
@@ -599,6 +601,7 @@ export async function exportLeagueFixtureToXlsx(
     { header: 'GC', key: 'gc', width: 8 },
     { header: 'DG', key: 'dg', width: 8 },
     { header: 'PTS', key: 'pts', width: 10 },
+    { header: 'PEN', key: 'pen', width: 8 },
   ];
 
   const standingsHeader = standingsSheet.getRow(1);
@@ -649,7 +652,11 @@ export async function exportLeagueFixtureToXlsx(
         result: 0,
       },
       dg: { formula: `H${r}-I${r}`, result: 0 },
-      pts: { formula: `E${r}*3+F${r}`, result: 0 },
+      pts: { formula: `E${r}*3+F${r}-L${r}`, result: 0 },
+      pen: {
+        formula: `SUMPRODUCT(((${B}=B${r})+(${C}=B${r}))*(${D}="-")*(${E}="-"))`,
+        result: 0,
+      },
     });
 
     const isZebra = idx % 2 === 1;
@@ -672,12 +679,14 @@ export async function exportLeagueFixtureToXlsx(
         cell.font = { bold: true, color: { argb: 'FF64748B' } };
       } else if (colNumber === 11) {
         cell.font = { bold: true, color: { argb: 'FF0F172A' } };
+      } else if (colNumber === 12) {
+        cell.font = { color: { argb: 'FFC2410C' } };
       }
     });
   });
 
   // AutoFilter excludes column A (P°) so position numbers stay fixed when sorting
-  standingsSheet.autoFilter = `B1:K${teams.length + 1}`;
+  standingsSheet.autoFilter = `B1:L${teams.length + 1}`;
 
   // =========================================================================
   // SHEET 3: Posiciones Ordenadas (Auto-sorted PTS > DG > GF for Google Sheets)
@@ -698,6 +707,7 @@ export async function exportLeagueFixtureToXlsx(
     { header: 'GC', key: 'gc', width: 8 },
     { header: 'DG', key: 'dg', width: 8 },
     { header: 'PTS', key: 'pts', width: 10 },
+    { header: 'PEN', key: 'pen', width: 8 },
   ];
 
   const sortedHeader = sortedSheet.getRow(1);
@@ -717,8 +727,8 @@ export async function exportLeagueFixtureToXlsx(
 
   const lastStandingsRow = teams.length + 1;
 
-  // Populate static Pos column (1..N) and apply table formatting without values in B2:K{N+1}
-  // so Google Sheets' SORT formula in B2 spills cleanly into B2:K{N+1}.
+  // Populate static P° column (1..N) and apply table formatting without values in B2:L{N+1}
+  // so Google Sheets' SORT formula in B2 spills cleanly into B2:L{N+1}.
   for (let idx = 0; idx < teams.length; idx++) {
     const r = idx + 2;
     const row = sortedSheet.getRow(r);
@@ -726,7 +736,7 @@ export async function exportLeagueFixtureToXlsx(
     posCell.value = idx + 1;
 
     const isZebra = idx % 2 === 1;
-    for (let col = 1; col <= 11; col++) {
+    for (let col = 1; col <= 12; col++) {
       const cell = row.getCell(col);
       cell.fill = {
         type: 'pattern',
@@ -746,14 +756,80 @@ export async function exportLeagueFixtureToXlsx(
         cell.font = { bold: true, color: { argb: 'FF64748B' } };
       } else if (col === 11) {
         cell.font = { bold: true, color: { argb: 'FF0F172A' } };
+      } else if (col === 12) {
+        cell.font = { color: { argb: 'FFC2410C' } };
       }
     }
   }
 
   // Dynamic SORT formula (PTS col 10 desc, DG col 9 desc, GF col 7 desc)
   sortedSheet.getCell('B2').value = {
-    formula: `SORT('Tabla de Posiciones'!B2:K${lastStandingsRow},10,FALSE,9,FALSE,7,FALSE)`,
+    formula: `SORT('Tabla de Posiciones'!B2:L${lastStandingsRow},10,FALSE,9,FALSE,7,FALSE)`,
   };
+
+  // =========================================================================
+  // OPTIONAL SHEET 4: Sin Coincidencias (clubs with 0 H2H matches excluded from fixture)
+  // =========================================================================
+  if (excludedTeams && excludedTeams.length > 0) {
+    const excludedSheet = workbook.addWorksheet('Sin Coincidencias', {
+      views: [{ state: 'frozen', ySplit: 1 }],
+    });
+
+    excludedSheet.columns = [
+      { header: '#', key: 'idx', width: 8 },
+      { header: 'Equipo', key: 'team', width: 30 },
+      { header: 'País', key: 'country', width: 22 },
+    ];
+
+    const excludedHeader = excludedSheet.getRow(1);
+    excludedHeader.height = 24;
+    excludedHeader.eachCell((cell) => {
+      cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 };
+      cell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FF0F172A' },
+      };
+      cell.alignment = { vertical: 'middle', horizontal: 'center' };
+      cell.border = {
+        bottom: { style: 'medium', color: { argb: 'FF64748B' } },
+      };
+    });
+
+    const sortedExcluded = excludedTeams
+      .slice()
+      .sort((a, b) => a.current_name.localeCompare(b.current_name));
+
+    sortedExcluded.forEach((team, idx) => {
+      const row = excludedSheet.addRow({
+        idx: idx + 1,
+        team: team.current_name,
+        country: team.countries?.name || 'Desconocido',
+      });
+
+      const isZebra = idx % 2 === 1;
+      row.eachCell((cell, colNumber) => {
+        cell.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: isZebra ? 'FFF8FAFC' : 'FFFFFFFF' },
+        };
+        cell.border = {
+          bottom: { style: 'hair', color: { argb: 'FFE2E8F0' } },
+          right: { style: 'hair', color: { argb: 'FFE2E8F0' } },
+        };
+        cell.alignment = {
+          vertical: 'middle',
+          horizontal: colNumber === 1 ? 'center' : 'left',
+        };
+        if (colNumber === 1) {
+          cell.font = { bold: true, color: { argb: 'FF64748B' } };
+        }
+      });
+    });
+
+    excludedSheet.autoFilter = `A1:C${sortedExcluded.length + 1}`;
+  }
 
   // Download .xlsx file in browser
   const buffer = await workbook.xlsx.writeBuffer();
