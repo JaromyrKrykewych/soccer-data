@@ -205,7 +205,7 @@ export default function Home() {
           {/* Card 7: H2H Histórico Cruzado */}
           <Link
             href="/historic"
-            className="group relative bg-slate-950/40 hover:bg-slate-950/80 border border-slate-800 hover:border-pink-500/50 p-6 rounded-2xl transition-all duration-300 hover:shadow-[0_0_30px_-5px_rgba(236,72,153,0.15)] flex flex-col justify-between min-h-45 overflow-hidden md:col-span-2"
+            className="group relative bg-slate-950/40 hover:bg-slate-950/80 border border-slate-800 hover:border-pink-500/50 p-6 rounded-2xl transition-all duration-300 hover:shadow-[0_0_30px_-5px_rgba(236,72,153,0.15)] flex flex-col justify-between min-h-45 overflow-hidden"
           >
             <div className="absolute top-0 right-0 w-32 h-32 bg-pink-500/5 rounded-full blur-2xl group-hover:bg-pink-500/10 transition-all duration-300" />
             <div>
@@ -226,6 +226,60 @@ export default function Home() {
             </div>
             <div className="flex items-center gap-1.5 text-xs font-semibold text-pink-400 mt-4 group-hover:translate-x-1 transition-transform">
               Comparar Historiales <span>→</span>
+            </div>
+          </Link>
+
+          {/* Card 8: UEFA Access List 2027-28 */}
+          <Link
+            href="/access-list"
+            className="group relative bg-slate-950/40 hover:bg-slate-950/80 border border-slate-800 hover:border-sky-500/50 p-6 rounded-2xl transition-all duration-300 hover:shadow-[0_0_30px_-5px_rgba(14,165,233,0.15)] flex flex-col justify-between min-h-45 overflow-hidden"
+          >
+            <div className="absolute top-0 right-0 w-32 h-32 bg-sky-500/5 rounded-full blur-2xl group-hover:bg-sky-500/10 transition-all duration-300" />
+            <div>
+              <div className="flex justify-between items-start mb-4">
+                <span className="text-3xl p-2.5 bg-slate-900 border border-slate-800 rounded-xl group-hover:border-sky-500/30 transition-colors">
+                  🌍
+                </span>
+                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-sky-950/50 border border-sky-900/50 text-sky-400">
+                  2027-28
+                </span>
+              </div>
+              <h3 className="text-xl font-bold text-white mb-2 group-hover:text-sky-400 transition-colors">
+                UEFA Access List & Seeded
+              </h3>
+              <p className="text-sm text-slate-400">
+                Carga los clubes clasificados y sus coeficientes UEFA para ver Seeded, Unseeded y Bombos en UCL, UEL y UECL.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-sky-400 mt-4 group-hover:translate-x-1 transition-transform">
+              Gestionar Access List <span>→</span>
+            </div>
+          </Link>
+
+          {/* Card 9: Ligas Europeas En Vivo */}
+          <Link
+            href="/leagues"
+            className="group relative bg-slate-950/40 hover:bg-slate-950/80 border border-slate-800 hover:border-cyan-500/50 p-6 rounded-2xl transition-all duration-300 hover:shadow-[0_0_30px_-5px_rgba(6,182,212,0.15)] flex flex-col justify-between min-h-45 overflow-hidden md:col-span-2"
+          >
+            <div className="absolute top-0 right-0 w-32 h-32 bg-cyan-500/5 rounded-full blur-2xl group-hover:bg-cyan-500/10 transition-all duration-300" />
+            <div>
+              <div className="flex justify-between items-start mb-4">
+                <span className="text-3xl p-2.5 bg-slate-900 border border-slate-800 rounded-xl group-hover:border-cyan-500/30 transition-colors">
+                  📅
+                </span>
+                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-cyan-950/50 border border-cyan-900/50 text-cyan-400">
+                  Ligas 2026-27
+                </span>
+              </div>
+              <h3 className="text-xl font-bold text-white mb-2 group-hover:text-cyan-400 transition-colors">
+                Tablas de Ligas Europeas y Jornadas
+              </h3>
+              <p className="text-sm text-slate-400">
+                Importa fixtures desde CSV/JSON a Supabase, actualiza resultados jornada por jornada con el slider y visualiza las tablas en vivo.
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-cyan-400 mt-4 group-hover:translate-x-1 transition-transform">
+              Ver Ligas y Jornadas <span>→</span>
             </div>
           </Link>
         </div>
