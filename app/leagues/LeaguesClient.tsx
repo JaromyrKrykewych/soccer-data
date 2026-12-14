@@ -142,6 +142,17 @@ export default function LeaguesClient({
   const [activeClubDropdownId, setActiveClubDropdownId] = useState<number | null>(null);
   const [isSavingClubs, setIsSavingClubs] = useState(false);
 
+  // Manual Builder (Option B): Add Clubs modal + Add Match / Extra Rounds
+  const [showAddClubsModal, setShowAddClubsModal] = useState(false);
+  const [bulkClubsText, setBulkClubsText] = useState('');
+  const [isAddingClubs, setIsAddingClubs] = useState(false);
+  const [manualMaxRound, setManualMaxRound] = useState(1);
+  const [manualHomeId, setManualHomeId] = useState<string>('');
+  const [manualAwayId, setManualAwayId] = useState<string>('');
+  const [manualHomeGoals, setManualHomeGoals] = useState('');
+  const [manualAwayGoals, setManualAwayGoals] = useState('');
+  const [isAddingMatch, setIsAddingMatch] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const internationalNameSet = useMemo(
@@ -159,11 +170,12 @@ export default function LeaguesClient({
     [teams]
   );
 
-  // Rounds available in the selected league
+  // Rounds available in the selected league (supports manually created rounds via "+ Nueva Jornada")
   const availableRounds = useMemo(() => {
-    const set = new Set<number>(matches.map((m) => m.round));
-    return Array.from(set).sort((a, b) => a - b);
-  }, [matches]);
+    const highestMatchRound = matches.reduce((max, m) => Math.max(max, m.round), 0);
+    const top = Math.max(1, highestMatchRound, manualMaxRound, currentRound);
+    return Array.from({ length: top }, (_, i) => i + 1);
+  }, [matches, manualMaxRound, currentRound]);
 
   const minRound = availableRounds[0] ?? 1;
   const maxRound = availableRounds[availableRounds.length - 1] ?? 1;
@@ -249,7 +261,13 @@ export default function LeaguesClient({
 
       setTeams(loadedTeams);
       setMatches(loadedMatches);
-      setCurrentRound(getDefaultActiveRound(loadedMatches));
+      const defRound = getDefaultActiveRound(loadedMatches);
+      setCurrentRound(defRound);
+      setManualMaxRound(
+        Math.max(1, loadedMatches.reduce((max, m) => Math.max(max, m.round), 1))
+      );
+      setManualHomeId('');
+      setManualAwayId('');
     } catch (err) {
       console.error('Error cargando liga:', err);
       alert('No se pudieron cargar los datos de la liga desde Supabase.');
@@ -661,6 +679,164 @@ export default function LeaguesClient({
     saveMatchScore(match.id, null, null, match.league_id);
   };
 
+  // Manual Builder: Bulk add clubs (1 per line) to the selected league in Supabase
+  const handleAddBulkClubs = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedLeague || isAddingClubs) return;
+
+    const existingLower = new Set(teams.map((t) => t.name.toLowerCase()));
+    const newNames: string[] = [];
+    const seen = new Set<string>();
+
+    for (const rawLine of bulkClubsText.split(/\r?\n/)) {
+      const cleaned = rawLine.trim();
+      if (!cleaned) continue;
+      const lower = cleaned.toLowerCase();
+      if (existingLower.has(lower) || seen.has(lower)) continue;
+      seen.add(lower);
+      newNames.push(cleaned);
+    }
+
+    if (newNames.length === 0) {
+      alert('Ingresá al menos un club nuevo (1 por línea).');
+      return;
+    }
+
+    setIsAddingClubs(true);
+    try {
+      const { data, error } = await supabase
+        .from('domestic_league_teams')
+        .insert(
+          newNames.map((name) => ({
+            league_id: selectedLeague.id,
+            name,
+            points_adjustment: 0,
+          }))
+        )
+        .select();
+
+      if (error || !data) throw error || new Error('Error agregando clubes.');
+
+      const inserted = data as DomesticLeagueTeam[];
+      setTeams((prev) => [...prev, ...inserted].sort((a, b) => a.name.localeCompare(b.name)));
+      setBulkClubsText('');
+      setShowAddClubsModal(false);
+    } catch (err: any) {
+      console.error('Error agregando clubes:', err);
+      alert(`No se pudieron agregar los clubes: ${err?.message || 'desconocido'}`);
+    } finally {
+      setIsAddingClubs(false);
+    }
+  };
+
+  // Manual Builder: Add a single match to the current round in Supabase
+  const handleAddManualMatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedLeague || isAddingMatch) return;
+
+    const homeId = Number(manualHomeId);
+    const awayId = Number(manualAwayId);
+    if (!homeId || !awayId) {
+      alert('Elegí tanto el equipo Local como el Visitante.');
+      return;
+    }
+    if (homeId === awayId) {
+      alert('El equipo Local y el Visitante no pueden ser el mismo.');
+      return;
+    }
+
+    const hasHome = manualHomeGoals.trim() !== '';
+    const hasAway = manualAwayGoals.trim() !== '';
+    if (hasHome !== hasAway) {
+      alert('Completá ambos goles o dejá ambos vacíos para partido pendiente.');
+      return;
+    }
+
+    const homeGoals = hasHome ? Number(manualHomeGoals) : null;
+    const awayGoals = hasAway ? Number(manualAwayGoals) : null;
+
+    setIsAddingMatch(true);
+    try {
+      const { data, error } = await supabase
+        .from('domestic_league_matches')
+        .insert({
+          league_id: selectedLeague.id,
+          round: currentRound,
+          match_date: null,
+          home_team_id: homeId,
+          away_team_id: awayId,
+          home_goals: homeGoals,
+          away_goals: awayGoals,
+        })
+        .select()
+        .single();
+
+      if (error || !data) throw error || new Error('Error agregando partido.');
+
+      const created = data as DomesticLeagueMatch;
+      setMatches((prev) => [...prev, created]);
+      setAllLeaguesCache((prev) => {
+        const entry = prev[selectedLeague.id];
+        if (!entry) return prev;
+        return {
+          ...prev,
+          [selectedLeague.id]: {
+            ...entry,
+            matches: [...entry.matches, created],
+          },
+        };
+      });
+      setManualHomeId('');
+      setManualAwayId('');
+      setManualHomeGoals('');
+      setManualAwayGoals('');
+    } catch (err: any) {
+      console.error('Error agregando partido manual:', err);
+      alert(`No se pudo agregar el partido: ${err?.message || 'desconocido'}`);
+    } finally {
+      setIsAddingMatch(false);
+    }
+  };
+
+  // Manual Builder: Delete a match from Supabase
+  const handleDeleteManualMatch = async (match: DomesticLeagueMatch) => {
+    const homeName = teamsMap.get(match.home_team_id)?.name || 'Local';
+    const awayName = teamsMap.get(match.away_team_id)?.name || 'Visitante';
+    if (!confirm(`¿Eliminar el partido "${homeName} vs ${awayName}" de la Jornada ${match.round}?`)) {
+      return;
+    }
+
+    const { error } = await supabase
+      .from('domestic_league_matches')
+      .delete()
+      .eq('id', match.id);
+
+    if (error) {
+      console.error('Error eliminando partido:', error);
+      alert('No se pudo eliminar el partido en Supabase.');
+      return;
+    }
+
+    setMatches((prev) => prev.filter((m) => m.id !== match.id));
+    setAllLeaguesCache((prev) => {
+      const entry = prev[match.league_id];
+      if (!entry) return prev;
+      return {
+        ...prev,
+        [match.league_id]: {
+          ...entry,
+          matches: entry.matches.filter((m) => m.id !== match.id),
+        },
+      };
+    });
+  };
+
+  const handleCreateNextRound = () => {
+    const nextR = maxRound + 1;
+    setManualMaxRound(nextR);
+    setCurrentRound(nextR);
+  };
+
   // Open Edit & Sync Clubs modal
   const openEditClubsModal = () => {
     const drafts: Record<number, { name: string; pointsAdjustment: string }> = {};
@@ -869,6 +1045,19 @@ export default function LeaguesClient({
                   title="Subir archivo CSV, JSON (fixturedownload.com) o TXT (openfootball) a Supabase"
                 >
                   {isImporting ? '⏳ Subiendo a Supabase...' : '📥 Importar Fixture (CSV / JSON / TXT)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAddClubsModal(true)}
+                  disabled={!selectedLeague}
+                  className={`text-xs px-3.5 py-2 rounded-lg transition font-semibold border ${
+                    !selectedLeague
+                      ? 'bg-slate-900 text-slate-600 border-slate-800 cursor-not-allowed'
+                      : 'bg-teal-600/20 hover:bg-teal-600/35 text-teal-300 border-teal-500/40 cursor-pointer'
+                  }`}
+                  title="Cargar clubes manualmente (1 por línea) cuando no tengas archivo de fixture"
+                >
+                  + Clubes
                 </button>
                 <button
                   type="button"
@@ -1340,23 +1529,32 @@ export default function LeaguesClient({
           <div className="bg-slate-950 border border-slate-800 rounded-xl p-12 text-center text-slate-400 text-sm">
             No hay ligas creadas todavía. Usá &quot;+ Nueva Liga&quot; para comenzar.
           </div>
-        ) : matches.length === 0 ? (
+        ) : teams.length === 0 && matches.length === 0 ? (
           <div className="bg-slate-950 border border-slate-800 rounded-xl p-12 text-center shadow-xl">
             <span className="text-4xl block mb-3">📅</span>
             <h2 className="text-lg font-bold text-white mb-1">
-              {selectedLeague.name} ({selectedLeague.season}) sin fixture
+              {selectedLeague.name} ({selectedLeague.season}) sin fixture ni clubes
             </h2>
-            <p className="text-slate-400 text-sm max-w-md mx-auto mb-5">
-              Hacé clic en <strong className="text-cyan-300">Importar Fixture (CSV / JSON)</strong> y seleccioná el archivo descargado de <span className="font-mono text-slate-300">fixturedownload.com</span> para subir los clubes, las jornadas y los resultados ya jugados directo a Supabase.
+            <p className="text-slate-400 text-sm max-w-lg mx-auto mb-5">
+              Podés subir un archivo (<span className="font-mono text-slate-300">CSV / JSON / TXT</span>) o cargar los clubes manualmente para ir armando las jornadas semana a semana.
             </p>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={isImporting}
-              className="bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-bold px-5 py-2.5 rounded-xl transition cursor-pointer"
-            >
-              {isImporting ? '⏳ Subiendo...' : '📥 Subir Fixture CSV / JSON'}
-            </button>
+            <div className="flex flex-wrap justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isImporting}
+                className="bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-bold px-5 py-2.5 rounded-xl transition cursor-pointer"
+              >
+                {isImporting ? '⏳ Subiendo...' : '📥 Subir Fixture CSV / JSON / TXT'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAddClubsModal(true)}
+                className="bg-teal-600/20 hover:bg-teal-600/35 text-teal-300 border border-teal-500/40 text-sm font-bold px-5 py-2.5 rounded-xl transition cursor-pointer"
+              >
+                + Cargar Clubes Manualmente
+              </button>
+            </div>
           </div>
         ) : (
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
@@ -1599,14 +1797,24 @@ export default function LeaguesClient({
                     <span className="text-xs font-mono text-slate-500">/ {maxRound}</span>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={currentRound >= maxRound}
-                    onClick={() => setCurrentRound((r) => Math.min(maxRound, r + 1))}
-                    className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 border border-slate-800 text-xs font-bold text-slate-200 cursor-pointer disabled:cursor-not-allowed"
-                  >
-                    Siguiente →
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={currentRound >= maxRound}
+                      onClick={() => setCurrentRound((r) => Math.min(maxRound, r + 1))}
+                      className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 border border-slate-800 text-xs font-bold text-slate-200 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      Siguiente →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCreateNextRound}
+                      className="px-2.5 py-1.5 rounded-lg bg-teal-600/20 hover:bg-teal-600/35 text-teal-300 border border-teal-500/40 text-xs font-bold cursor-pointer"
+                      title={`Crear y pasar a Jornada ${maxRound + 1}`}
+                    >
+                      + J{maxRound + 1}
+                    </button>
+                  </div>
                 </div>
 
                 <input
@@ -1708,6 +1916,14 @@ export default function LeaguesClient({
                               ) : (
                                 <span>Pendiente</span>
                               )}
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteManualMatch(m)}
+                                className="text-slate-600 hover:text-rose-400 cursor-pointer ml-0.5"
+                                title="Eliminar partido de esta jornada"
+                              >
+                                🗑
+                              </button>
                             </>
                           )}
                         </div>
@@ -1769,11 +1985,177 @@ export default function LeaguesClient({
                     </div>
                   );
                 })}
+
+                {roundMatches.length === 0 && (
+                  <div className="text-center py-4 text-slate-500 text-xs italic bg-slate-900/20 rounded-lg border border-dashed border-slate-800">
+                    Todavía no hay partidos en la Jornada {currentRound}. Agregalos abajo.
+                  </div>
+                )}
               </div>
+
+              {/* Manual Match Builder (Option B) */}
+              {teams.length >= 2 && (() => {
+                const usedInThisRound = new Set<number>();
+                roundMatches.forEach((rm) => {
+                  usedInThisRound.add(rm.home_team_id);
+                  usedInThisRound.add(rm.away_team_id);
+                });
+
+                return (
+                  <form
+                    onSubmit={handleAddManualMatch}
+                    className="mt-4 pt-4 border-t border-slate-800 space-y-2.5"
+                  >
+                    <div className="flex justify-between items-center">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-teal-300">
+                        + Agregar partido a Jornada {currentRound}
+                      </span>
+                      <span className="text-[10px] text-slate-500">
+                        {teams.length - usedInThisRound.size} clubes libres en esta fecha
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <select
+                        value={manualHomeId}
+                        onChange={(e) => setManualHomeId(e.target.value)}
+                        className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-teal-500/50"
+                      >
+                        <option value="">Elegir Local...</option>
+                        {teams.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                            {usedInThisRound.has(t.id) ? ' (ya jugó)' : ''}
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        value={manualAwayId}
+                        onChange={(e) => setManualAwayId(e.target.value)}
+                        className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-teal-500/50"
+                      >
+                        <option value="">Elegir Visitante...</option>
+                        {teams.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                            {usedInThisRound.has(t.id) ? ' (ya jugó)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] text-slate-500 uppercase">Marcador (opc.):</span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={2}
+                          value={manualHomeGoals}
+                          onChange={(e) => {
+                            if (e.target.value === '' || /^\d{1,2}$/.test(e.target.value)) {
+                              setManualHomeGoals(e.target.value);
+                            }
+                          }}
+                          placeholder="-"
+                          className="w-8 h-7 text-center font-mono text-xs bg-slate-900 border border-slate-700 rounded text-white focus:outline-none focus:border-teal-400"
+                        />
+                        <span className="text-slate-600 text-xs font-bold">-</span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={2}
+                          value={manualAwayGoals}
+                          onChange={(e) => {
+                            if (e.target.value === '' || /^\d{1,2}$/.test(e.target.value)) {
+                              setManualAwayGoals(e.target.value);
+                            }
+                          }}
+                          placeholder="-"
+                          className="w-8 h-7 text-center font-mono text-xs bg-slate-900 border border-slate-700 rounded text-white focus:outline-none focus:border-teal-400"
+                        />
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={isAddingMatch || !manualHomeId || !manualAwayId}
+                        className="text-xs bg-teal-600 hover:bg-teal-500 disabled:opacity-40 text-white font-bold px-3.5 py-1.5 rounded-lg transition cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {isAddingMatch ? 'Guardando...' : '+ Agregar'}
+                      </button>
+                    </div>
+                  </form>
+                );
+              })()}
             </section>
           </div>
         )}
       </main>
+
+      {/* Modal: Cargar Clubes Manualmente (1 por línea) */}
+      {showAddClubsModal && selectedLeague && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShowAddClubsModal(false)}
+        >
+          <div
+            className="bg-slate-950 border border-slate-700 rounded-2xl shadow-2xl w-full max-w-md p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex justify-between items-start gap-3 pb-3 mb-4 border-b border-slate-800">
+              <div>
+                <h3 className="text-lg font-bold text-white">
+                  Cargar Clubes — {selectedLeague.name}
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Pegá o escribí un club por línea. Los duplicados se ignoran automáticamente.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddClubsModal(false)}
+                className="text-slate-500 hover:text-white cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleAddBulkClubs} className="space-y-4">
+              <textarea
+                rows={12}
+                autoFocus
+                value={bulkClubsText}
+                onChange={(e) => setBulkClubsText(e.target.value)}
+                placeholder={'Legia Warszawa\nLech Poznań\nRaków Częstochowa\nJagiellonia Białystok\n...'}
+                className="w-full bg-slate-900 border border-slate-800 rounded-xl p-3 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-teal-500/50 font-sans"
+              />
+
+              <div className="flex justify-between items-center pt-2 border-t border-slate-800">
+                <span className="text-xs text-slate-500">
+                  {bulkClubsText.split(/\r?\n/).filter((l) => l.trim() !== '').length} líneas ingresadas
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddClubsModal(false)}
+                    className="text-xs bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 px-4 py-2 rounded-lg cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isAddingClubs}
+                    className="text-xs bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white font-bold px-4 py-2 rounded-lg cursor-pointer"
+                  >
+                    {isAddingClubs ? 'Guardando...' : 'Guardar Clubes'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Modal: Editar y Sincronizar Clubes */}
       {showEditClubsModal && selectedLeague && (
