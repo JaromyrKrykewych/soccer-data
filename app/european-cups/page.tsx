@@ -129,6 +129,8 @@ export default async function ImporterPage({
         season_id,
         home_team_id,
         away_team_id,
+        home_goals,
+        away_goals,
         is_leg1,
         round,
         seasons!inner (
@@ -202,6 +204,8 @@ export default async function ImporterPage({
     let leg2_imported = false;
     let playoff_imported = false;
     let titles_imported = false;
+    let resolvedFirstLeg = row.firstLeg;
+    let leg1_from_db = false;
 
     const is_single_leg = !row.secondLeg || row.secondLeg.trim() === '' || row.secondLeg.trim() === '-';
     const yearStartStr = row.year.includes('/') ? row.year.split('/')[0] : row.year.split('-')[0];
@@ -210,45 +214,46 @@ export default async function ImporterPage({
     const hasPlayoff = !isPenalty && row.agg && row.agg.trim() !== '' && row.agg.includes('-');
 
     if (teamA_db && teamB_db && matchesTableExists) {
-      leg1_imported = importedMatches.some((m) => {
-        const mappedCompName = getCompetitionFullName(row.competition, yearStart);
-        return (
-          m.home_team_id === teamA_db.id &&
-          m.away_team_id === teamB_db.id &&
-          m.is_leg1 === true &&
+      const mappedCompName = getCompetitionFullName(row.competition, yearStart);
+      const matchedLeg1 = importedMatches.find((m) => (
+        m.home_team_id === teamA_db.id &&
+        m.away_team_id === teamB_db.id &&
+        m.is_leg1 === true &&
+        m.round === row.instance &&
+        m.seasons?.year_start === yearStart &&
+        m.seasons?.competitions?.name === mappedCompName
+      ));
+
+      if (matchedLeg1) {
+        leg1_imported = true;
+        const sheetFirstLegBlank = !row.firstLeg || row.firstLeg.trim() === '' || row.firstLeg.trim() === '-';
+        if (sheetFirstLegBlank && matchedLeg1.home_goals !== null && matchedLeg1.away_goals !== null) {
+          resolvedFirstLeg = `${matchedLeg1.home_goals}-${matchedLeg1.away_goals}`;
+          leg1_from_db = true;
+        }
+      }
+
+      if (!is_single_leg) {
+        leg2_imported = importedMatches.some((m) => (
+          m.home_team_id === teamB_db.id &&
+          m.away_team_id === teamA_db.id &&
+          m.is_leg1 === false &&
           m.round === row.instance &&
           m.seasons?.year_start === yearStart &&
           m.seasons?.competitions?.name === mappedCompName
-        );
-      });
-
-      if (!is_single_leg) {
-        leg2_imported = importedMatches.some((m) => {
-          const mappedCompName = getCompetitionFullName(row.competition, yearStart);
-          return (
-            m.home_team_id === teamB_db.id &&
-            m.away_team_id === teamA_db.id &&
-            m.is_leg1 === false &&
-            m.round === row.instance &&
-            m.seasons?.year_start === yearStart &&
-            m.seasons?.competitions?.name === mappedCompName
-          );
-        });
+        ));
       } else {
         leg2_imported = true; // no hay partido de vuelta, lo damos por importado si la ida existe
       }
 
       if (hasPlayoff) {
-        playoff_imported = importedMatches.some((m) => {
-          const mappedCompName = getCompetitionFullName(row.competition, yearStart);
-          return (
-            m.home_team_id === teamA_db.id &&
-            m.away_team_id === teamB_db.id &&
-            m.round === `${row.instance} (Desempate)` &&
-            m.seasons?.year_start === yearStart &&
-            m.seasons?.competitions?.name === mappedCompName
-          );
-        });
+        playoff_imported = importedMatches.some((m) => (
+          m.home_team_id === teamA_db.id &&
+          m.away_team_id === teamB_db.id &&
+          m.round === `${row.instance} (Desempate)` &&
+          m.seasons?.year_start === yearStart &&
+          m.seasons?.competitions?.name === mappedCompName
+        ));
       } else {
         playoff_imported = true;
       }
@@ -266,12 +271,14 @@ export default async function ImporterPage({
 
     return {
       ...row,
+      firstLeg: resolvedFirstLeg,
       teamA_db,
       teamB_db,
       leg1_imported,
       leg2_imported: leg2_imported && playoff_imported,
       is_single_leg,
       titles_imported,
+      leg1_from_db,
     };
   });
 

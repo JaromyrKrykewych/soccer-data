@@ -8,10 +8,12 @@ import {
   DomesticLeague,
   DomesticLeagueMatch,
   DomesticLeagueTeam,
+  H2hTiebreakDetails,
   LeagueFormatType,
   LeagueTiebreaker,
   StandingZone,
   computeDomesticStandings,
+  computeH2hTiebreakDetails,
   getDefaultActiveRound,
   parseFixtureDownloadFile,
 } from '../../business/domesticLeagues';
@@ -153,6 +155,9 @@ export default function LeaguesClient({
   const [manualAwayGoals, setManualAwayGoals] = useState('');
   const [isAddingMatch, setIsAddingMatch] = useState(false);
 
+  // H2H Tiebreak details modal
+  const [h2hModalDetails, setH2hModalDetails] = useState<H2hTiebreakDetails | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const internationalNameSet = useMemo(
@@ -170,12 +175,16 @@ export default function LeaguesClient({
     [teams]
   );
 
+  const highestMatchRound = useMemo(
+    () => matches.reduce((max, m) => Math.max(max, m.round), 0),
+    [matches]
+  );
+
   // Rounds available in the selected league (supports manually created rounds via "+ Nueva Jornada")
   const availableRounds = useMemo(() => {
-    const highestMatchRound = matches.reduce((max, m) => Math.max(max, m.round), 0);
     const top = Math.max(1, highestMatchRound, manualMaxRound, currentRound);
     return Array.from({ length: top }, (_, i) => i + 1);
-  }, [matches, manualMaxRound, currentRound]);
+  }, [highestMatchRound, manualMaxRound, currentRound]);
 
   const minRound = availableRounds[0] ?? 1;
   const maxRound = availableRounds[availableRounds.length - 1] ?? 1;
@@ -434,7 +443,11 @@ export default function LeaguesClient({
         setTeams([]);
         setMatches([]);
         setCurrentRound(1);
+        setManualMaxRound(1);
         setScoreDrafts({});
+        setLiveMatches({});
+        setManualHomeId('');
+        setManualAwayId('');
         setViewMode('single');
         setLeagueModalMode(null);
       }
@@ -529,6 +542,9 @@ export default function LeaguesClient({
       setMatches(typedMatches);
       setScoreDrafts({});
       setCurrentRound(getDefaultActiveRound(typedMatches));
+      setManualMaxRound(
+        Math.max(1, typedMatches.reduce((max, m) => Math.max(max, m.round), 1))
+      );
 
       const withResults = typedMatches.filter(
         (m) => m.home_goals !== null && m.away_goals !== null
@@ -835,6 +851,16 @@ export default function LeaguesClient({
     const nextR = maxRound + 1;
     setManualMaxRound(nextR);
     setCurrentRound(nextR);
+  };
+
+  const handleTrimEmptyLastRound = () => {
+    const minAllowed = Math.max(1, highestMatchRound);
+    if (maxRound <= minAllowed) return;
+    const nextMax = maxRound - 1;
+    setManualMaxRound(nextMax);
+    if (currentRound > nextMax) {
+      setCurrentRound(nextMax);
+    }
   };
 
   // Open Edit & Sync Clubs modal
@@ -1291,6 +1317,26 @@ export default function LeaguesClient({
                                             {row.clinchBadge.label}
                                           </span>
                                         )}
+                                        {row.hasH2hTiebreak && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setH2hModalDetails(
+                                                computeH2hTiebreakDetails(
+                                                  league.name,
+                                                  lStandings,
+                                                  lEffectiveMatches.filter((m) => m.round <= lRound),
+                                                  lEffectiveMatches,
+                                                  row.pts
+                                                )
+                                              )
+                                            }
+                                            className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/35 cursor-pointer whitespace-nowrap transition"
+                                            title="Ver mini-tabla y partidos del desempate H2H"
+                                          >
+                                            H2H
+                                          </button>
+                                        )}
                                       </div>
                                     </td>
                                     <td className="p-2 text-center font-mono font-bold text-slate-200">{row.g}</td>
@@ -1656,6 +1702,26 @@ export default function LeaguesClient({
                                 {row.clinchBadge.label}
                               </span>
                             )}
+                            {row.hasH2hTiebreak && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setH2hModalDetails(
+                                    computeH2hTiebreakDetails(
+                                      selectedLeague.name,
+                                      standings,
+                                      effectiveMatches.filter((m) => m.round <= currentRound),
+                                      effectiveMatches,
+                                      row.pts
+                                    )
+                                  )
+                                }
+                                className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/35 cursor-pointer whitespace-nowrap transition"
+                                title="Ver mini-tabla y partidos del desempate H2H"
+                              >
+                                H2H
+                              </button>
+                            )}
                           </div>
                         </td>
                         <td className="p-2 text-center font-mono font-bold text-slate-200">{row.g}</td>
@@ -1814,6 +1880,16 @@ export default function LeaguesClient({
                     >
                       + J{maxRound + 1}
                     </button>
+                    {maxRound > Math.max(1, highestMatchRound) && (
+                      <button
+                        type="button"
+                        onClick={handleTrimEmptyLastRound}
+                        className="px-2 py-1.5 rounded-lg bg-slate-900 hover:bg-rose-950/60 text-slate-400 hover:text-rose-300 border border-slate-800 hover:border-rose-500/30 text-xs font-bold cursor-pointer"
+                        title={`Quitar jornada vacía ${maxRound}`}
+                      >
+                        −
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -2092,6 +2168,145 @@ export default function LeaguesClient({
           </div>
         )}
       </main>
+
+      {/* Modal: Desempate por Enfrentamientos Directos (H2H) */}
+      {h2hModalDetails && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setH2hModalDetails(null)}
+        >
+          <div
+            className="bg-slate-950 border border-indigo-500/40 rounded-2xl shadow-2xl w-full max-w-xl max-h-[85vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex justify-between items-start gap-3 p-5 pb-3 border-b border-slate-800">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                  Desempate H2H • {h2hModalDetails.tiedPoints} pts
+                </span>
+                <h3 className="text-lg font-bold text-white mt-1.5">
+                  {h2hModalDetails.leagueName} — Mini-tabla entre empatados
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setH2hModalDetails(null)}
+                className="text-slate-500 hover:text-white cursor-pointer px-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-5 space-y-5 flex-1">
+              {/* Mini-table */}
+              <div className="overflow-x-auto rounded-lg border border-slate-800">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-900 text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                      <th className="p-2 text-center w-8">#</th>
+                      <th className="p-2">Club</th>
+                      <th className="p-2 text-center w-9">PJ</th>
+                      <th className="p-2 text-center w-9">W</th>
+                      <th className="p-2 text-center w-9">D</th>
+                      <th className="p-2 text-center w-9">L</th>
+                      <th className="p-2 text-center w-9">GF</th>
+                      <th className="p-2 text-center w-9">GA</th>
+                      <th className="p-2 text-center w-10">Dif</th>
+                      <th className="p-2 text-center w-10">Pts</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/50">
+                    {h2hModalDetails.miniTable.map((row, idx) => (
+                      <tr key={row.teamId} className="hover:bg-slate-900/40">
+                        <td className="p-2 text-center font-mono text-indigo-300 font-bold">
+                          {idx + 1}
+                        </td>
+                        <td className="p-2 font-semibold text-white">{row.name}</td>
+                        <td className="p-2 text-center font-mono text-slate-300">{row.g}</td>
+                        <td className="p-2 text-center font-mono text-slate-300">{row.w}</td>
+                        <td className="p-2 text-center font-mono text-slate-400">{row.d}</td>
+                        <td className="p-2 text-center font-mono text-slate-400">{row.l}</td>
+                        <td className="p-2 text-center font-mono text-slate-300">{row.gf}</td>
+                        <td className="p-2 text-center font-mono text-slate-300">{row.ga}</td>
+                        <td
+                          className={`p-2 text-center font-mono font-semibold ${
+                            row.dif > 0
+                              ? 'text-emerald-400'
+                              : row.dif < 0
+                                ? 'text-rose-400'
+                                : 'text-slate-400'
+                          }`}
+                        >
+                          {row.dif > 0 ? `+${row.dif}` : row.dif}
+                        </td>
+                        <td className="p-2 text-center font-mono font-extrabold text-indigo-300">
+                          {row.pts}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Played matches between tied teams */}
+              <div>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
+                  Partidos disputados entre sí ({h2hModalDetails.playedMatches.length})
+                </h4>
+                <div className="space-y-1.5">
+                  {h2hModalDetails.playedMatches.map((m) => (
+                    <div
+                      key={m.id}
+                      className="flex items-center justify-between gap-2 bg-slate-900/60 border border-slate-800 rounded-lg px-3 py-2 text-xs"
+                    >
+                      <span className="text-[10px] font-mono text-slate-500 w-8">J{m.round}</span>
+                      <span
+                        className={`flex-1 text-right truncate ${
+                          m.homeGoals! > m.awayGoals! ? 'font-bold text-white' : 'text-slate-300'
+                        }`}
+                      >
+                        {m.homeName}
+                      </span>
+                      <span className="font-mono font-bold text-white bg-slate-950 border border-slate-700 px-2.5 py-0.5 rounded">
+                        {m.homeGoals} - {m.awayGoals}
+                      </span>
+                      <span
+                        className={`flex-1 text-left truncate ${
+                          m.awayGoals! > m.homeGoals! ? 'font-bold text-white' : 'text-slate-300'
+                        }`}
+                      >
+                        {m.awayName}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Pending matches between tied teams */}
+              {h2hModalDetails.pendingMatches.length > 0 && (
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                    Cruces pendientes entre sí ({h2hModalDetails.pendingMatches.length})
+                  </h4>
+                  <div className="space-y-1">
+                    {h2hModalDetails.pendingMatches.map((m) => (
+                      <div
+                        key={m.id}
+                        className="flex items-center justify-between gap-2 bg-slate-900/25 border border-slate-800/60 border-dashed rounded-lg px-3 py-1.5 text-[11px] text-slate-400"
+                      >
+                        <span className="text-[10px] font-mono text-slate-500 w-8">J{m.round}</span>
+                        <span className="flex-1 text-right truncate">{m.homeName}</span>
+                        <span className="font-mono text-slate-600 px-2">vs</span>
+                        <span className="flex-1 text-left truncate">{m.awayName}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal: Cargar Clubes Manualmente (1 por línea) */}
       {showAddClubsModal && selectedLeague && (

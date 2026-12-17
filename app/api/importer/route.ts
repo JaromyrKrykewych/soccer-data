@@ -456,6 +456,7 @@ export async function POST(request: Request) {
         firstLeg,
         secondLeg,
         agg,
+        updateIfExists,
       } = body;
 
       if (!year || !competition || !instance || !teamA_id || !teamB_id || !firstLeg) {
@@ -613,7 +614,23 @@ export async function POST(request: Request) {
       if (check1Err) throw check1Err;
 
       if (existingMatch1) {
-        match1 = existingMatch1;
+        if (updateIfExists) {
+          const { data: updatedMatch1, error: upd1Err } = await supabase
+            .from('matches')
+            .update({
+              home_goals: scoreHome1,
+              away_goals: scoreAway1,
+              penalty_home_goals: penaltyHome1,
+              penalty_away_goals: penaltyAway1,
+            })
+            .eq('id', existingMatch1.id)
+            .select()
+            .single();
+          if (upd1Err) throw upd1Err;
+          match1 = updatedMatch1;
+        } else {
+          match1 = existingMatch1;
+        }
       } else {
         const { data: newMatch1, error: match1Err } = await supabase
           .from('matches')
@@ -731,6 +748,7 @@ export async function POST(request: Request) {
         firstLeg,
         secondLeg,
         agg,
+        updateIfExists,
       } = body;
 
       if (!year || !competition || !teamA_id || !teamB_id || !firstLeg) {

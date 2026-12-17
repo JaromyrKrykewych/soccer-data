@@ -53,6 +53,36 @@ export interface ClinchBadge {
   tone: 'gold' | 'ucl' | 'europe' | 'championship' | 'relegation_group' | 'relegated';
 }
 
+export interface H2hTiebreakMiniRow {
+  teamId: number;
+  name: string;
+  g: number;
+  w: number;
+  d: number;
+  l: number;
+  gf: number;
+  ga: number;
+  dif: number;
+  pts: number;
+}
+
+export interface H2hTiebreakMatchInfo {
+  id: number;
+  round: number;
+  homeName: string;
+  awayName: string;
+  homeGoals: number | null;
+  awayGoals: number | null;
+}
+
+export interface H2hTiebreakDetails {
+  leagueName: string;
+  tiedPoints: number;
+  miniTable: H2hTiebreakMiniRow[];
+  playedMatches: H2hTiebreakMatchInfo[];
+  pendingMatches: H2hTiebreakMatchInfo[];
+}
+
 export interface StandingRow {
   pos: number;
   posDelta: number | null; // positive = moved up, negative = moved down, 0 = unchanged, null = no previous round
@@ -69,6 +99,7 @@ export interface StandingRow {
   pointsAdjustment: number;
   zone: StandingZone;
   clinchBadge: ClinchBadge | null;
+  hasH2hTiebreak: boolean;
 }
 
 export interface ParsedFixtureMatch {
@@ -733,6 +764,27 @@ export function computeDomesticStandings(
     return strictlyAhead >= total - b;
   };
 
+  // Detect which point totals have an active H2H tiebreak (>=2 teams tied AND >=1 played match between them)
+  const activeH2hPointTotals = new Set<number>();
+  if (tiebreaker === 'h2h') {
+    const byPts = new Map<number, Set<number>>();
+    for (const r of rows) {
+      if (!byPts.has(r.pts)) byPts.set(r.pts, new Set());
+      byPts.get(r.pts)!.add(r.teamId);
+    }
+    for (const [ptsVal, idSet] of byPts.entries()) {
+      if (idSet.size < 2) continue;
+      const hasMatch = matches.some(
+        (m) =>
+          m.home_goals !== null &&
+          m.away_goals !== null &&
+          idSet.has(m.home_team_id) &&
+          idSet.has(m.away_team_id)
+      );
+      if (hasMatch) activeH2hPointTotals.add(ptsVal);
+    }
+  }
+
   return rows.map((r, idx) => {
     const pos = idx + 1;
     let zone: StandingZone = 'none';
@@ -794,8 +846,115 @@ export function computeDomesticStandings(
       pointsAdjustment: r.pointsAdjustment,
       zone,
       clinchBadge,
+      hasH2hTiebreak: activeH2hPointTotals.has(r.pts),
     };
   });
+}
+
+/**
+ * Computes the mini-table and match list for a group of teams tied on `tiedPoints`
+ * under the H2H tiebreaker rule.
+ */
+export function computeH2hTiebreakDetails(
+  leagueName: string,
+  standings: StandingRow[],
+  matchesUpToRound: DomesticLeagueMatch[],
+  allSeasonMatches: DomesticLeagueMatch[],
+  tiedPoints: number
+): H2hTiebreakDetails {
+  const tiedRows = standings.filter((r) => r.pts === tiedPoints);
+  const tiedIds = new Set(tiedRows.map((r) => r.teamId));
+  const nameById = new Map(tiedRows.map((r) => [r.teamId, r.name]));
+
+  const miniMap = new Map<number, H2hTiebreakMiniRow>();
+  for (const r of tiedRows) {
+    miniMap.set(r.teamId, {
+      teamId: r.teamId,
+      name: r.name,
+      g: 0,
+      w: 0,
+      d: 0,
+      l: 0,
+      gf: 0,
+      ga: 0,
+      dif: 0,
+      pts: 0,
+    });
+  }
+
+  const playedMatches: H2hTiebreakMatchInfo[] = [];
+  const playedIds = new Set<number>();
+
+  for (const m of matchesUpToRound) {
+    if (!tiedIds.has(m.home_team_id) || !tiedIds.has(m.away_team_id)) continue;
+    if (m.home_goals === null || m.away_goals === null) continue;
+
+    playedIds.add(m.id);
+    const h = miniMap.get(m.home_team_id)!;
+    const a = miniMap.get(m.away_team_id)!;
+
+    h.g += 1;
+    a.g += 1;
+    h.gf += m.home_goals;
+    h.ga += m.away_goals;
+    a.gf += m.away_goals;
+    a.ga += m.home_goals;
+
+    if (m.home_goals > m.away_goals) {
+      h.w += 1;
+      h.pts += 3;
+      a.l += 1;
+    } else if (m.away_goals > m.home_goals) {
+      a.w += 1;
+      a.pts += 3;
+      h.l += 1;
+    } else {
+      h.d += 1;
+      a.d += 1;
+      h.pts += 1;
+      a.pts += 1;
+    }
+
+    playedMatches.push({
+      id: m.id,
+      round: m.round,
+      homeName: nameById.get(m.home_team_id) || `#${m.home_team_id}`,
+      awayName: nameById.get(m.away_team_id) || `#${m.away_team_id}`,
+      homeGoals: m.home_goals,
+      awayGoals: m.away_goals,
+    });
+  }
+
+  const pendingMatches: H2hTiebreakMatchInfo[] = [];
+  for (const m of allSeasonMatches) {
+    if (!tiedIds.has(m.home_team_id) || !tiedIds.has(m.away_team_id)) continue;
+    if (playedIds.has(m.id)) continue;
+    pendingMatches.push({
+      id: m.id,
+      round: m.round,
+      homeName: nameById.get(m.home_team_id) || `#${m.home_team_id}`,
+      awayName: nameById.get(m.away_team_id) || `#${m.away_team_id}`,
+      homeGoals: null,
+      awayGoals: null,
+    });
+  }
+
+  playedMatches.sort((a, b) => a.round - b.round || a.id - b.id);
+  pendingMatches.sort((a, b) => a.round - b.round || a.id - b.id);
+
+  // Preserve the official standings order of the tied teams
+  const miniTable = tiedRows.map((r) => {
+    const row = miniMap.get(r.teamId)!;
+    return { ...row, dif: row.gf - row.ga };
+  });
+
+  return {
+    leagueName,
+    tiedPoints,
+    miniTable,
+    playedMatches,
+    pendingMatches,
+  };
 }
 
 /**

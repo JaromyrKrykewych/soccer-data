@@ -2,15 +2,12 @@ import fs from 'fs';
 import path from 'path';
 
 let JWTClass: any = null;
-let googleObj: any = null;
 
 try {
   const authLib = require('google-auth-library');
-  const googleapisLib = require('googleapis');
   JWTClass = authLib.JWT;
-  googleObj = googleapisLib.google;
 } catch (e) {
-  console.warn('Warning: googleapis or google-auth-library not installed. Falling back to local google-sheet.md file.');
+  console.warn('Warning: google-auth-library not installed. Falling back to local google-sheet.md file.');
 }
 
 let credentials = {
@@ -54,24 +51,37 @@ export interface ParsedSheetRow {
 }
 
 export async function getRawSheetData(sheetId: string, range: string): Promise<string[][] | null | undefined> {
-  if (!JWTClass || !googleObj) {
+  if (!JWTClass) {
     throw new Error('Dependencies missing');
   }
 
   const auth = new JWTClass({
     email: credentials.client_email,
     key: credentials.private_key,
-    scopes: ["https://www.googleapis.com/auth/spreadsheets.readonly"],
+    scopes: ['https://www.googleapis.com/auth/spreadsheets.readonly'],
   });
 
-  const sheets = googleObj.sheets({ version: "v4", auth });
+  const tokenRes = await auth.getAccessToken();
+  const accessToken = typeof tokenRes === 'string' ? tokenRes : tokenRes?.token;
+  if (!accessToken) {
+    throw new Error('Could not obtain Google OAuth access token');
+  }
 
-  const res = await sheets.spreadsheets.values.get({
-    spreadsheetId: sheetId,
-    range,
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${encodeURIComponent(range)}`;
+  const res = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+    cache: 'no-store',
   });
 
-  return res.data.values;
+  if (!res.ok) {
+    const errBody = await res.text().catch(() => '');
+    throw new Error(`Google Sheets API error (${res.status}): ${errBody}`);
+  }
+
+  const data = (await res.json()) as { values?: string[][] };
+  return data.values;
 }
 
 export function getLocalFallbackData(): ParsedSheetRow[] {
